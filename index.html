@@ -181,6 +181,9 @@
     if (e.key !== KEY) return;
     db = load();
     fileSavedAt = db.savedAt || 0;     // the copy this tab now edits, for the service's check (pushData)
+    // The settings boxes show the other tab's values too, unless one is being edited here.
+    for (const [id, v] of [['target', db.settings.target], ['weekStart', db.settings.weekStart]])
+      if (document.activeElement !== $(id)) $(id).value = v;
     if (!(document.activeElement && document.activeElement.closest('#rows'))) render(); else staleRows = true;
   });
   // The rows on screen were built from the old copy; row handlers look their entries up by id, and
