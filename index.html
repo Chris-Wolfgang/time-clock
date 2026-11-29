@@ -362,11 +362,25 @@
     const all = [...db.punches, ...db.events], ids = new Set(all.map(i => i.id));
     const linkedEnd = new Map(all.filter(i => i.of && ids.has(i.of)).map(i => [i.of, i]));
     const isLinkedEnd = i => i.of && ids.has(i.of);
+    // A linked Clock Out ends a meal or break still open inside its shift, as a pressed one does
+    // (case 'Out' below). Linked pairs are read at their start, so their ends wait here until the
+    // walk passes them; an end at the same time as another punch comes after it (a Meal End at the
+    // Clock Out still ends its own meal).
+    const shiftEnds = [];
+    const endInsideShifts = upTo => {
+      shiftEnds.sort((a, b) => a.t - b.t);
+      while (shiftEnds.length && shiftEnds[0].t < upTo) {
+        const { from, t } = shiftEnds.shift();
+        for (const k of ['meal', 'break']) if (open[k] && open[k].startAt >= from) finish(k, null, t, true);
+      }
+    };
     const linked = (kind, s) => {
       const e = linkedEnd.get(s.id);
       out.push({ kind, start: s, end: e, startAt: s.t, endAt: e.t });
+      if (kind === 'shift') shiftEnds.push({ from: s.t, t: e.t });
     };
     for (const p of sorted()) {
+      endInsideShifts(p.t);
       if (isLinkedEnd(p)) continue;
       if (linkedEnd.has(p.id)) { linked(KIND_OF[p.type], p); continue; }
       switch (p.type) {
@@ -378,6 +392,7 @@
         case 'BreakEnd': finish('break', p, p.t); break;
       }
     }
+    endInsideShifts(Infinity);
     for (const e of db.events.slice().sort((a, b) => a.t - b.t)) {
       if (isLinkedEnd(e)) continue;
       if (linkedEnd.has(e.id)) linked('lock', e);
