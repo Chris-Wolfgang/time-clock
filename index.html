@@ -180,6 +180,7 @@
   window.addEventListener('storage', e => {
     if (e.key !== KEY) return;
     db = load();
+    fileSavedAt = db.savedAt || 0;     // the copy this tab now edits, for the service's check (pushData)
     if (!(document.activeElement && document.activeElement.closest('#rows'))) render(); else staleRows = true;
   });
   // The rows on screen were built from the old copy; row handlers look their entries up by id, and
@@ -192,13 +193,19 @@
   // Hosted mode: served by time-clock.ps1, which stores data in a file and logs lock/unlock.
   // Otherwise data lives in localStorage and lock tracking uses the browser's Idle Detection API.
   let hosted = false, lockLive = false, pushTimer;
+  // savedAt of the service file's copy this page's data is based on. Each push sends it, and the
+  // service refuses the push (409) when the file is newer, so a page left open in another browser
+  // cannot replace newer entries with its old copy. pushUser: the push holds a change the user made.
+  let fileSavedAt = 0, pushUser = false;
   // The service only answers requests carrying its per-user key, which time-clock.cmd puts in the address.
   const API_HEADERS = { 'X-TimeClock': new URLSearchParams(location.search).get('k') || '' };
   // While the page asks the service for its data, punches would be overwritten by the reply: hold them.
   let connecting = location.hostname === 'localhost' && location.port === '47653';
 
-  function save() {
+  // auto: the change was not made by the user (lock events imported from the service).
+  function save(auto = false) {
     db.savedAt = Date.now();      // lets connect() tell whether this copy or the service's is newer
+    if (!auto) pushUser = true;
     // A failed save would leave changes only in memory, lost on reload, so say so on the page. If
     // storage is full, the diagnostic log (which shares the quota) goes first.
     const text = JSON.stringify(db);
@@ -215,11 +222,44 @@
     // set passes that within weeks. A push lost when the page closes is recovered by connect(),
     // which sends this browser's newer copy (savedAt) the next time the page opens.
     pushTimer = setTimeout(() => {
-      fetch('/api/data', { method: 'PUT', headers: { ...API_HEADERS, 'Content-Type': 'application/json' },
+      const base = fileSavedAt, mine = pushUser;
+      fileSavedAt = db.savedAt; pushUser = false;
+      fetch('/api/data', { method: 'PUT', headers: { ...API_HEADERS, 'Content-Type': 'application/json', 'X-TimeClock-Base': String(base) },
         body: JSON.stringify({ punches: db.punches, events: db.events, lockSync: db.lockSync, settings: db.settings, savedAt: db.savedAt }) })
-        .then(r => { if (!r.ok) throw new Error(); })
+        .then(async r => {
+          if (r.status === 409) {
+            // The file was saved from another browser since this page read it: show that copy
+            // instead. A lock event this page had imported is imported again from the service's log.
+            if (!takeFile(await r.text())) throw new Error();
+            render();
+            if (mine) alert('The Time Clock data was changed in another browser since this page loaded it. ' +
+                            'This page now shows that newer data, and your last change was not saved: please make it again.');
+            pollEvents();
+            return;
+          }
+          if (!r.ok) throw new Error();
+        })
         .catch(() => alert('Could not save to the Time Clock service. Is it still running?'));
     }, 150);
+  }
+  // Takes the service file's copy (connect, or a refused push).
+  function adopt(remote) {
+    db.punches = remote.punches;
+    db.events = remote.events;
+    db.lockSync = remote.lockSync || 0;
+    db.settings = remote.settings;
+    db.savedAt = remote.savedAt || 0;
+    fileSavedAt = db.savedAt;
+    $('target').value = db.settings.target; $('weekStart').value = db.settings.weekStart;
+  }
+  // The file's text from a refused push, also saved in this browser. False when it is not usable.
+  function takeFile(text) {
+    let parsed = null;
+    try { parsed = JSON.parse(text); } catch { /* not JSON */ }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+    adopt(readData(parsed).data);
+    try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { /* the file is the real copy */ }
+    return true;
   }
 
   const $ = id => document.getElementById(id);
@@ -700,7 +740,7 @@
       const fresh = parseLockCsv(await r.text(), seen).filter(e => e.t > since);
       const changed = !lockLive || fresh.length > 0;
       fresh.forEach(e => addItem('lock', e.type, e.t));
-      if (fresh.length) { db.lockSync = Math.max(...fresh.map(e => e.t)); save(); }
+      if (fresh.length) { db.lockSync = Math.max(...fresh.map(e => e.t)); save(true); }
       lockLive = true;
       if (changed && !(document.activeElement && document.activeElement.closest('#rows'))) render();
     } catch {
@@ -733,17 +773,14 @@
       // This browser's copy is newer when changes were made while the service was down (their
       // pushes failed): keep it and send it, rather than letting the older file overwrite it.
       const localNewer = (db.savedAt || 0) > (remote.savedAt || 0);
+      fileSavedAt = remote.savedAt || 0;
       if (unreadable) {
         /* keep this browser's copy, send nothing yet */
       } else if ((remote.savedAt != null || remote.punches.length) && !localNewer) {
         // A file the page saved (it has savedAt) is taken whenever it is not older, even with no
         // punches: it may have been cleared from another browser, and its events, lockSync and
         // settings count too. Only an empty file ({}, first run) gets this browser's data.
-        db.punches = remote.punches;
-        db.events = remote.events;
-        db.lockSync = remote.lockSync || 0;
-        db.settings = remote.settings;
-        db.savedAt = remote.savedAt || 0;
+        adopt(remote);
       } else if (db.punches.length || db.events.length) {
         pushData();                 // first run, or newer here: move this browser's data into the file
       }
