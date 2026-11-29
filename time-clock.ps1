@@ -195,23 +195,46 @@ try
                 $reader = New-Object IO.StreamReader($req.InputStream, [Text.Encoding]::UTF8)
                 $body = $reader.ReadToEnd()
                 $null = $body | ConvertFrom-Json        # reject anything that isn't JSON
-                # Write a temporary file and swap it in, so a crash mid-write cannot leave a cut-off
-                # data.json. The old file becomes data.json.bak only if it is readable, so a bad
-                # file never replaces the last good backup.
-                $tmp = "$dataFile.tmp"
-                [IO.File]::WriteAllText($tmp, $body)
-                if (Test-Path $dataFile)
+                # The page sends the savedAt of the copy it started from. If the file was saved
+                # since (from another browser), refuse and send the file, so an old copy open in
+                # another browser cannot replace newer entries. An unreadable file has no savedAt.
+                $base = $req.Headers['X-TimeClock-Base']
+                $current = $null
+                if ($null -ne $base -and (Test-Path $dataFile))
                 {
-                    $good = $true
-                    try { $null = [IO.File]::ReadAllText($dataFile) | ConvertFrom-Json } catch { $good = $false }
-                    $backup = if ($good) { "$dataFile.bak" } else { [NullString]::Value }   # $null would pass as ""
-                    [IO.File]::Replace($tmp, $dataFile, $backup)
+                    $text = [IO.File]::ReadAllText($dataFile)
+                    $saved = $null
+                    try { $saved = ($text | ConvertFrom-Json).savedAt } catch { }
+                    $baseValue = 0.0
+                    if ($saved -is [ValueType] -and [double]::TryParse($base, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$baseValue) -and [double]$saved -gt $baseValue)
+                    {
+                        $current = $text
+                    }
+                }
+                if ($null -ne $current)
+                {
+                    Send-Text $ctx 409 $current 'application/json; charset=utf-8'
                 }
                 else
                 {
-                    [IO.File]::Move($tmp, $dataFile)
+                    # Write a temporary file and swap it in, so a crash mid-write cannot leave a
+                    # cut-off data.json. The old file becomes data.json.bak only if it is readable,
+                    # so a bad file never replaces the last good backup.
+                    $tmp = "$dataFile.tmp"
+                    [IO.File]::WriteAllText($tmp, $body)
+                    if (Test-Path $dataFile)
+                    {
+                        $good = $true
+                        try { $null = [IO.File]::ReadAllText($dataFile) | ConvertFrom-Json } catch { $good = $false }
+                        $backup = if ($good) { "$dataFile.bak" } else { [NullString]::Value }   # $null would pass as ""
+                        [IO.File]::Replace($tmp, $dataFile, $backup)
+                    }
+                    else
+                    {
+                        [IO.File]::Move($tmp, $dataFile)
+                    }
+                    Send-Text $ctx 200 'ok'
                 }
-                Send-Text $ctx 200 'ok'
             }
             elseif ($path -eq '/api/events' -and $req.HttpMethod -eq 'GET')
             {

@@ -108,3 +108,7 @@ with the diagnostic log described above. **Clear all data** empties `data.json` 
 it stays in `data.json.bak` until the next save), but does not delete `lock-events.csv`; it only
 stops the page importing those past events again. To remove everything, stop the service and delete
 the `%LOCALAPPDATA%\TimeClock` folder.
+
+The page can be open in more than one browser at once. When one of them saves, the service refuses a
+later save from a page still showing an older copy of `data.json`; that page then shows the newer
+data, and if the refused save held a change you made, it says so and asks you to make it again.
