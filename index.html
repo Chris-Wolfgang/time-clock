@@ -197,6 +197,9 @@
   // service refuses the push (409) when the file is newer, so a page left open in another browser
   // cannot replace newer entries with its old copy. pushUser: the push holds a change the user made.
   let fileSavedAt = 0, pushUser = false;
+  // The service's file could not be read, or had entries left out: the page promises to leave it as
+  // it is until the user's next change, so saves the user did not make (lock imports) are not sent.
+  let keepFile = false;
   // The service only answers requests carrying its per-user key, which time-clock.cmd puts in the address.
   const API_HEADERS = { 'X-TimeClock': new URLSearchParams(location.search).get('k') || '' };
   // While the page asks the service for its data, punches would be overwritten by the reply: hold them.
@@ -205,7 +208,7 @@
   // auto: the change was not made by the user (lock events imported from the service).
   function save(auto = false) {
     db.savedAt = Date.now();      // lets connect() tell whether this copy or the service's is newer
-    if (!auto) pushUser = true;
+    if (!auto) { pushUser = true; keepFile = false; }
     // A failed save would leave changes only in memory, lost on reload, so say so on the page. If
     // storage is full, the diagnostic log (which shares the quota) goes first.
     const text = JSON.stringify(db);
@@ -214,7 +217,7 @@
       try { localStorage.removeItem('timeClock.diag'); localStorage.setItem(KEY, text); saveFailed = false; }
       catch { saveFailed = !hosted; }     // in service mode the file is the real copy
     }
-    if (hosted) pushData();
+    if (hosted && !keepFile) pushData();
   }
   function pushData() {
     clearTimeout(pushTimer);
@@ -770,6 +773,7 @@
         serviceNote = `Some entries in ${FILE} could not be read (${dropped} item${dropped > 1 ? 's' : ''}) ` +
                       `and were left out. The file is unchanged until your next change.`;
       }
+      keepFile = unreadable || dropped > 0;
       // This browser's copy is newer when changes were made while the service was down (their
       // pushes failed): keep it and send it, rather than letting the older file overwrite it.
       const localNewer = (db.savedAt || 0) > (remote.savedAt || 0);
