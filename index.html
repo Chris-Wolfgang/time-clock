@@ -70,9 +70,9 @@
   <div class="card">
     <div class="row" style="justify-content:space-between; margin-bottom:8px">
       <div class="row">
-        <button id="prev" title="Previous week">&larr;</button>
-        <input type="date" id="day" title="Any date in the week" required>
-        <button id="next" title="Next week">&rarr;</button>
+        <button id="prev" title="Previous week" aria-label="Previous week">&larr;</button>
+        <input type="date" id="day" title="Any date in the week" aria-label="Week containing this date" required>
+        <button id="next" title="Next week" aria-label="Next week">&rarr;</button>
         <h2 style="margin:0 0 0 8px" id="weekTitle">Week</h2>
       </div>
       <div class="row muted">
@@ -94,10 +94,10 @@
     <details style="margin-top:12px">
       <summary class="muted">Add a line</summary>
       <div class="row" style="margin-top:8px">
-        <select id="addType"></select>
+        <select id="addType" aria-label="Type of line to add"></select>
         <label class="muted">Start <input type="datetime-local" id="addStart" step="1"></label>
         <label class="muted">End <input type="datetime-local" id="addEnd" step="1" title="Optional"></label>
-        <input type="text" id="addDesc" placeholder="Description (optional)">
+        <input type="text" id="addDesc" aria-label="Description for the line to add" placeholder="Description (optional)">
         <button id="addBtn">Add</button>
       </div>
     </details>
