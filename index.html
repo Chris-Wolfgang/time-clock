@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Time Clock</title>
 <style>
-  :root { --bg:#fff; --fg:#1d2330; --muted:#667085; --card:#f4f6fa; --line:#dde2ea; --accent:#2563eb; --warn:#b45309; --danger:#c0392b; --ok:#16794c; }
+  :root { --bg:#fff; --fg:#1d2330; --muted:#667085; --card:#f4f6fa; --line:#dde2ea; --accent:#2563eb; --on-accent:#fff; --warn:#b45309; --danger:#c0392b; --ok:#16794c; }
   @media (prefers-color-scheme: dark) {
-    :root { --bg:#14171f; --fg:#e6e9f0; --muted:#98a2b3; --card:#1d222d; --line:#2e3544; --accent:#5b8def; --warn:#f0a35e; --danger:#ef6b5b; --ok:#4cc38a; }
+    :root { --bg:#14171f; --fg:#e6e9f0; --muted:#98a2b3; --card:#1d222d; --line:#2e3544; --accent:#5b8def; --on-accent:#14171f; --warn:#f0a35e; --danger:#ef6b5b; --ok:#4cc38a; }
   }
   * { box-sizing:border-box; }
   body { margin:0; padding:24px 16px; background:var(--bg); color:var(--fg); font:15px/1.4 system-ui,Segoe UI,sans-serif; }
@@ -23,7 +23,7 @@
   input[type=text] { flex:1; min-width:160px; }
   button { cursor:pointer; }
   button:disabled { opacity:.35; cursor:default; }
-  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
   button.danger { color:var(--danger); }
   button.small { padding:2px 8px; }
   .grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; margin-top:12px; }
@@ -383,7 +383,8 @@
   const hours = ms => (ms / 3600000).toFixed(2);
 
   const KIND = { shift: 'Clock In / Out', meal: 'Meal', break: 'Break', lock: 'Locked' };
-  const expanded = new Set([dayStr(Date.now())]);     // today starts expanded, other days collapsed
+  let today = dayStr(Date.now());                     // tick() notices when the date changes
+  const expanded = new Set([today]);                   // today starts expanded, other days collapsed
 
   // Match starts with ends: In/Out, MealStart/MealEnd, BreakStart/BreakEnd, Lock/Unlock.
   // Each pair: { kind, start, end, startAt, endAt, implicit, at }. endAt null = still running;
@@ -557,8 +558,16 @@
 
   // Re-render each second only while the clock is running, and not while typing in a log field.
   function tick() {
+    // A page left open overnight: open the new today, and move the week view along if it was on the
+    // old today, so the day just started is not hidden under a collapsed header or last week's view.
+    const now = dayStr(Date.now());
+    let newDay = false;
+    if (now !== today) {
+      if ($('day').value === today) $('day').value = now;
+      expanded.add(now); today = now; newDay = true;
+    }
     const state = currentState();
-    if (state === 'out') return;
+    if (state === 'out' && !newDay) return;
     if (document.activeElement && document.activeElement.closest('#rows')) {
       if (state === 'work') $('clock').textContent = fmtDur(totalsFor(dayStr(Date.now()), Date.now()).work);
       return;
@@ -573,7 +582,7 @@
   Object.keys(LABEL).forEach(type => {
     $('b-' + type).onclick = () => {
       punch(type, Date.now(), $('desc').value.trim());
-      $('desc').value = ''; $('day').value = dayStr(Date.now()); render();
+      $('desc').value = ''; $('day').value = dayStr(Date.now()); expanded.add(dayStr(Date.now())); render();
     };
   });
 
@@ -603,7 +612,9 @@
     [...db.punches, ...db.events].sort((a, b) => a.t - b.t)
       .forEach(p => lines.push([new Date(p.t).toISOString(), LABEL[p.type] || p.type, q(p.desc || '')].join(',')));
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([lines.join('\r\n')], { type: 'text/csv' }));
+    // The byte order mark makes Excel read the file as UTF-8, so accented letters and the ' · ' that
+    // joins start and end descriptions are not garbled.
+    a.href = URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
     a.download = `time-clock-${dayStr(Date.now())}.csv`; a.click(); URL.revokeObjectURL(a.href);
   };
 
@@ -788,8 +799,10 @@
         // punches: it may have been cleared from another browser, and its events, lockSync and
         // settings count too. Only an empty file ({}, first run) gets this browser's data.
         adopt(remote);
-      } else if (db.punches.length || db.events.length) {
-        pushData();                 // first run, or newer here: move this browser's data into the file
+      } else if ((db.punches.length || db.events.length) && !keepFile) {
+        // First run, or newer here: move this browser's data into the file. Not while keepFile is set:
+        // the note promises the file stays as it is (its unreadable entries with it) until your next change.
+        pushData();
       }
       $('target').value = db.settings.target; $('weekStart').value = db.settings.weekStart;
       await pollEvents();
@@ -813,7 +826,13 @@
   };
 
   $('target').value = db.settings.target; $('weekStart').value = db.settings.weekStart;
-  $('target').onchange = () => { db.settings.target = Math.max(0, parseFloat($('target').value) || 0); save(); render(); };
+  // The box always shows the target that is saved: a cleared box gets the previous target back
+  // (an accidental clear would otherwise turn every hour into overtime), and a negative one becomes 0.
+  $('target').onchange = () => {
+    const v = parseFloat($('target').value);
+    if (Number.isFinite(v)) { db.settings.target = Math.max(0, v); save(); render(); }
+    $('target').value = db.settings.target;
+  };
   $('weekStart').onchange = () => { db.settings.weekStart = Number($('weekStart').value); save(); render(); };
 
   $('day').value = dayStr(Date.now());
