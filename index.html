@@ -788,8 +788,10 @@
         // punches: it may have been cleared from another browser, and its events, lockSync and
         // settings count too. Only an empty file ({}, first run) gets this browser's data.
         adopt(remote);
-      } else if (db.punches.length || db.events.length) {
-        pushData();                 // first run, or newer here: move this browser's data into the file
+      } else if ((db.punches.length || db.events.length) && !keepFile) {
+        // First run, or newer here: move this browser's data into the file. Not while keepFile is set:
+        // the note promises the file stays as it is (its unreadable entries with it) until your next change.
+        pushData();
       }
       $('target').value = db.settings.target; $('weekStart').value = db.settings.weekStart;
       await pollEvents();
