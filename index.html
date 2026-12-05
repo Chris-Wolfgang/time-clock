@@ -817,7 +817,13 @@
   };
 
   $('target').value = db.settings.target; $('weekStart').value = db.settings.weekStart;
-  $('target').onchange = () => { db.settings.target = Math.max(0, parseFloat($('target').value) || 0); save(); render(); };
+  // The box always shows the target that is saved: a cleared box gets the previous target back
+  // (an accidental clear would otherwise turn every hour into overtime), and a negative one becomes 0.
+  $('target').onchange = () => {
+    const v = parseFloat($('target').value);
+    if (Number.isFinite(v)) { db.settings.target = Math.max(0, v); save(); render(); }
+    $('target').value = db.settings.target;
+  };
   $('weekStart').onchange = () => { db.settings.weekStart = Number($('weekStart').value); save(); render(); };
 
   $('day').value = dayStr(Date.now());
