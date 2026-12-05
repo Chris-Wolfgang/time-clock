@@ -16,11 +16,18 @@ New-Item -ItemType Directory -Force -Path $dir | Out-Null
 # requests that carry it, so another user or program on this PC cannot read or change the data
 # through the port, and on a shared PC this user never opens someone else's instance.
 $tokenFile = Join-Path $dir 'token'
-if (-not (Test-Path $tokenFile))
+$token     = ''
+if (Test-Path $tokenFile)
 {
-    [IO.File]::WriteAllText($tokenFile, [guid]::NewGuid().ToString('N'))
+    $token = ([IO.File]::ReadAllText($tokenFile)).Trim()
 }
-$token   = ([IO.File]::ReadAllText($tokenFile)).Trim()
+# An empty key (a write cut off by a crash, or a file emptied by hand) would match a request with no
+# key at all, turning the check off, so a new one is made.
+if ($token -eq '')
+{
+    $token = [guid]::NewGuid().ToString('N')
+    [IO.File]::WriteAllText($tokenFile, $token)
+}
 $openUrl = "$($url)?k=$token"
 
 function Write-ErrorLog([string]$message)
