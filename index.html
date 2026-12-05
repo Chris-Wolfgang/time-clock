@@ -383,7 +383,8 @@
   const hours = ms => (ms / 3600000).toFixed(2);
 
   const KIND = { shift: 'Clock In / Out', meal: 'Meal', break: 'Break', lock: 'Locked' };
-  const expanded = new Set([dayStr(Date.now())]);     // today starts expanded, other days collapsed
+  let today = dayStr(Date.now());                     // tick() notices when the date changes
+  const expanded = new Set([today]);                   // today starts expanded, other days collapsed
 
   // Match starts with ends: In/Out, MealStart/MealEnd, BreakStart/BreakEnd, Lock/Unlock.
   // Each pair: { kind, start, end, startAt, endAt, implicit, at }. endAt null = still running;
@@ -557,8 +558,16 @@
 
   // Re-render each second only while the clock is running, and not while typing in a log field.
   function tick() {
+    // A page left open overnight: open the new today, and move the week view along if it was on the
+    // old today, so the day just started is not hidden under a collapsed header or last week's view.
+    const now = dayStr(Date.now());
+    let newDay = false;
+    if (now !== today) {
+      if ($('day').value === today) $('day').value = now;
+      expanded.add(now); today = now; newDay = true;
+    }
     const state = currentState();
-    if (state === 'out') return;
+    if (state === 'out' && !newDay) return;
     if (document.activeElement && document.activeElement.closest('#rows')) {
       if (state === 'work') $('clock').textContent = fmtDur(totalsFor(dayStr(Date.now()), Date.now()).work);
       return;
@@ -573,7 +582,7 @@
   Object.keys(LABEL).forEach(type => {
     $('b-' + type).onclick = () => {
       punch(type, Date.now(), $('desc').value.trim());
-      $('desc').value = ''; $('day').value = dayStr(Date.now()); render();
+      $('desc').value = ''; $('day').value = dayStr(Date.now()); expanded.add(dayStr(Date.now())); render();
     };
   });
 
