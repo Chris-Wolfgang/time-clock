@@ -603,7 +603,9 @@
     [...db.punches, ...db.events].sort((a, b) => a.t - b.t)
       .forEach(p => lines.push([new Date(p.t).toISOString(), LABEL[p.type] || p.type, q(p.desc || '')].join(',')));
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([lines.join('\r\n')], { type: 'text/csv' }));
+    // The byte order mark makes Excel read the file as UTF-8, so accented letters and the ' · ' that
+    // joins start and end descriptions are not garbled.
+    a.href = URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
     a.download = `time-clock-${dayStr(Date.now())}.csv`; a.click(); URL.revokeObjectURL(a.href);
   };
 
