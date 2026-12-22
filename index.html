@@ -135,7 +135,7 @@
   // Problems shown under the Data card: entries set aside on load, or saves that failed.
   let loadNote = '', serviceNote = '', saveFailed = false;
   let db = load();
-  // Reads the saved data. Entries the page cannot use (no known type, no numeric time) would stop it
+  // Reads the saved data. Entries the page cannot use (no known type or no valid date) would stop it
   // rendering at all, so they are left out; the saved text is first copied to KEY + '.unreadable' so
   // nothing is lost, and a note says so.
   function load() {
@@ -151,6 +151,16 @@
     }
     return data;
   }
+  function newId() { return crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random(); }
+  // Use the same entry rules for saved data and restored backups.
+  function normalizeEntry(e, types) {
+    if (!e || typeof e !== 'object' || !types.includes(e.type) ||
+        !Number.isFinite(e.t) || Math.abs(e.t) > 8.64e15) return null;
+    const hasId = (typeof e.id === 'string' && e.id !== '') || Number.isFinite(e.id);
+    const item = { ...e, id: hasId ? String(e.id) : newId(), desc: typeof e.desc === 'string' ? e.desc : '' };
+    if (typeof item.of !== 'string') delete item.of;
+    return item;
+  }
   // The checks for saved data, from this browser or from the service's data.json: { data, dropped },
   // where dropped counts what was left out (the whole thing, when it is not an object).
   function readData(saved) {
@@ -160,8 +170,9 @@
       if (!Array.isArray(list)) { if (list != null) dropped++; return []; }
       const out = [];
       for (const e of list) {
-        if (!e || typeof e !== 'object' || !types.includes(e.type) || !Number.isFinite(e.t)) { dropped++; continue; }
-        out.push({ ...e, id: e.id ? String(e.id) : String(Date.now()) + Math.random(), desc: typeof e.desc === 'string' ? e.desc : '' });
+        const item = normalizeEntry(e, types);
+        if (!item) { dropped++; continue; }
+        out.push(item);
       }
       return out;
     };
@@ -452,7 +463,6 @@
 
   const START_TYPE = { shift: 'In', meal: 'MealStart', break: 'BreakStart', lock: 'Lock' };
   const END_TYPE = { shift: 'Out', meal: 'MealEnd', break: 'BreakEnd', lock: 'Unlock' };
-  const newId = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
 
   // Lock/unlock live in db.events, everything else in db.punches.
   function addItem(kind, type, t, desc = '', of = undefined) {
@@ -635,13 +645,12 @@
     a.href = URL.createObjectURL(new Blob([JSON.stringify(db, null, 2)], { type: 'application/json' }));
     a.download = `time-clock-backup-${dayStr(Date.now())}.json`; a.click(); URL.revokeObjectURL(a.href);
   };
-  // Copies of backup entries, or null if any entry is not an object with a known type and a numeric
-  // time. Entries without an id get one, so edits and links work on them.
+  // Copies of backup entries, or null if any entry has an unknown type or invalid date.
   function cleanEntries(list, types) {
     const out = [];
     for (const e of list) {
-      if (!e || typeof e !== 'object' || !types.includes(e.type) || !Number.isFinite(e.t)) return null;
-      const item = { ...e, id: e.id || newId(), desc: typeof e.desc === 'string' ? e.desc : '' };
+      const item = normalizeEntry(e, types);
+      if (!item) return null;
       out.push(item);
     }
     return out;
