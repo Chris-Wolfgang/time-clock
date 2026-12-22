@@ -220,7 +220,15 @@
       try { localStorage.removeItem('timeClock.diag'); localStorage.setItem(KEY, text); saveFailed = false; }
       catch { saveFailed = !hosted; }     // in service mode the file is the real copy
     }
+    renderDataWarning();  // A description edit can save without redrawing the log.
     if (hosted && !keepFile) pushData();
+  }
+  function renderDataWarning() {
+    const warn = [saveFailed && 'Your last change could not be saved in this browser (storage is full or blocked). ' +
+                  'It will be lost when this page closes. Click Backup now.', loadNote, serviceNote].filter(Boolean).join(' ');
+    const warning = $('dataWarn');
+    if (warning.textContent !== warn) warning.textContent = warn;
+    warning.hidden = !warn;
   }
   function pushData() {
     clearTimeout(pushTimer);
@@ -372,9 +380,7 @@
     $('lockInfo').textContent = hosted
       ? (lockLive ? 'Lock tracking is on (Time Clock service).' : 'Lock tracking is offline: the Time Clock service is not responding.')
       : IDLE_TEXT[idleState];
-    const warn = [saveFailed && 'Your last change could not be saved in this browser (storage is full or blocked). ' +
-                  'It will be lost when this page closes. Click Backup now.', loadNote, serviceNote].filter(Boolean).join(' ');
-    $('dataWarn').textContent = warn; $('dataWarn').hidden = !warn;
+    renderDataWarning();
     $('storeInfo').textContent = (hosted
       ? 'Data is stored in %LOCALAPPDATA%\\TimeClock.'
       : 'Data is stored in this browser only. Use Backup now and then, and Restore to move it to another browser or PC.');
