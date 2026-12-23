@@ -308,12 +308,19 @@
     return merge(out);
   }
 
+  // Each kind's lines as merged [start, end] intervals over the whole history. Pairing and merging
+  // cost grows with the history, so render() does it once and every day's total cuts from the result.
+  function intervalsOf(now, pairs = pairUp(now)) {
+    const valid = pairs.filter(x => x.startAt != null && !x.missing);
+    const of = kind => merge(valid.filter(x => x.kind === kind).map(x => [x.startAt, x.endAt ?? now]));
+    return { shift: of('shift'), meal: of('meal'), break: of('break'), lock: of('lock') };
+  }
+
   // Totals for one day, computed from the same lines the log shows.
   // Worked = clocked-in time minus any meal, break or screen lock inside it (overlaps counted once).
-  function totalsFor(day, now) {
+  function totalsFor(day, now, iv = intervalsOf(now)) {
     const dayIv = [[dayStart(day), dayEnd(day)]];
-    const pairs = pairUp(now).filter(x => x.startAt != null && !x.missing);
-    const of = kind => intersect(merge(pairs.filter(x => x.kind === kind).map(x => [x.startAt, x.endAt ?? now])), dayIv);
+    const of = kind => intersect(iv[kind], dayIv);
     const shift = of('shift'), meal = of('meal'), brk = of('break'), lock = of('lock');
     const away = intersect(shift, merge([...meal, ...brk, ...lock]));
     return {
@@ -339,12 +346,15 @@
     const main = document.querySelector('main');
     main.inert = connecting; main.setAttribute('aria-busy', String(connecting));
 
-    $('clock').textContent = fmtDur(totalsFor(dayStr(now), now).work);
-    renderWeek(day, now);
+    // Pair the history once, and work out each day's totals at most once: the clock, the week
+    // summary and the log headers all use them.
+    const pairs = pairUp(now), iv = intervalsOf(now, pairs), dayTotals = new Map();
+    const totals = ds => { if (!dayTotals.has(ds)) dayTotals.set(ds, totalsFor(ds, now, iv)); return dayTotals.get(ds); };
+    $('clock').textContent = fmtDur(totals(dayStr(now)).work);
+    renderWeek(day, totals);
 
     // Log: one collapsible header per day (clock in/out, hours worked), and each matching pair of
     // events (clock in/out, meal, break, lock/unlock) on a single row.
-    const pairs = pairUp(now);
     const tbody = $('rows'); tbody.textContent = '';
     let any = false;
     for (let i = 0; i < 7; i++) {
@@ -354,7 +364,7 @@
       // midnight), so every day with hours worked has a header and its rows.
       const carried = x => x.startAt != null && !x.missing && x.startAt < lo && (x.endAt != null || x.kind === 'shift') && (x.endAt ?? now) > lo;
       const items = pairs.filter(x => (x.at >= lo && x.at < hi) || carried(x));
-      const tot = totalsFor(ds, now);
+      const tot = totals(ds);
       if (!items.length && !(tot.work > 0)) continue;
       any = true;
 
@@ -548,13 +558,14 @@
     return sel;
   }
 
-  function renderWeek(day, now) {
+  // totals: day string -> that day's totals (render() computes each day once).
+  function renderWeek(day, totals) {
     const { target } = db.settings;
     const first = weekFirst(day);
     let total = 0;
     for (let i = 0; i < 7; i++) {
       const d = new Date(first); d.setDate(first.getDate() + i);
-      total += totalsFor(dayStr(d.getTime()), now).work;
+      total += totals(dayStr(d.getTime())).work;
     }
     const end = new Date(first); end.setDate(first.getDate() + 6);
     $('weekTitle').textContent = `Week of ${first.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} – ${end.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
