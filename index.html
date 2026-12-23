@@ -205,7 +205,10 @@
   let keepFile = false;
   // The service only answers requests carrying its per-user key, which time-clock.cmd puts in the address.
   const API_HEADERS = { 'X-TimeClock': new URLSearchParams(location.search).get('k') || '' };
-  // While the page asks the service for its data, punches would be overwritten by the reply: hold them.
+  // While the page asks the service for its data, hold every edit, not just punches: any save()
+  // stamps savedAt, which would make this browser's possibly older copy look newer than the file,
+  // so connect() would push it over the file instead of showing the file. render() makes the page
+  // inert (no clicks, typing or focus) until connect() settles.
   let connecting = location.hostname === 'localhost' && location.port === '47653';
 
   // auto: the change was not made by the user (lock events imported from the service).
@@ -333,6 +336,8 @@
     $('state').textContent = STATE_TEXT[state]; $('state').className = 'state ' + state;
     $('since').textContent = last && state !== 'out' ? `since ${showTime(last.t)}` : '';
     for (const type of Object.keys(LABEL)) $('b-' + type).disabled = connecting || !ALLOWED[state].includes(type);
+    const main = document.querySelector('main');
+    main.inert = connecting; main.setAttribute('aria-busy', String(connecting));
 
     $('clock').textContent = fmtDur(totalsFor(dayStr(now), now).work);
     renderWeek(day, now);
@@ -380,7 +385,7 @@
     const warn = [saveFailed && 'Your last change could not be saved in this browser (storage is full or blocked). ' +
                   'It will be lost when this page closes. Click Backup now.', loadNote, serviceNote].filter(Boolean).join(' ');
     $('dataWarn').textContent = warn; $('dataWarn').hidden = !warn;
-    $('storeInfo').textContent = (hosted
+    $('storeInfo').textContent = connecting ? 'Connecting to the Time Clock service…' : (hosted
       ? 'Data is stored in %LOCALAPPDATA%\\TimeClock.'
       : 'Data is stored in this browser only. Use Backup now and then, and Restore to move it to another browser or PC.');
   }
