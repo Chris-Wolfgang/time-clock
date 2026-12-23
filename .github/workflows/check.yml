@@ -1,0 +1,52 @@
+name: Check
+
+# Runs on every pull request, whatever its base, so stacked PRs are checked too.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  javascript:
+    name: JavaScript syntax
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the scripts in index.html
+        run: |
+          # Copy each inline <script> to its own file, padded with blank lines so
+          # an error's line number is its line in index.html, then let Node parse it.
+          node -e '
+            const fs = require("fs");
+            const html = fs.readFileSync("index.html", "utf8");
+            const found = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)];
+            if (found.length === 0) { console.error("index.html has no inline script"); process.exit(1); }
+            found.forEach((m, i) => {
+              const before = html.slice(0, m.index + m[0].indexOf(">") + 1).split("\n").length - 1;
+              fs.writeFileSync(`${process.env.RUNNER_TEMP}/index-script-${i}.js`, "\n".repeat(before) + m[1]);
+            });
+          '
+          for f in "$RUNNER_TEMP"/index-script-*.js; do node --check "$f"; done
+
+  powershell:
+    name: PowerShell syntax
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Parse time-clock.ps1 with Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $tokens = $null; $errors = $null
+          [void][Management.Automation.Language.Parser]::ParseFile((Resolve-Path time-clock.ps1).Path, [ref]$tokens, [ref]$errors)
+          if ($errors) {
+              $errors | ForEach-Object { "::error file=time-clock.ps1,line=$($_.Extent.StartLineNumber)::$($_.Message)" }
+              exit 1
+          }
+          'time-clock.ps1 parses.'
