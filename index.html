@@ -236,9 +236,14 @@
           if (r.status === 409) {
             // The file was saved from another browser since this page read it: show that copy
             // instead. A lock event this page had imported is imported again from the service's log.
-            if (!takeFile(await r.text())) throw new Error();
+            const text = await r.text();
+            // A change the user made while this request was on its way is replaced by the file's
+            // copy too, so it is lost as well; its push, still waiting, would only send that copy back.
+            const lost = mine || pushUser;
+            if (!takeFile(text)) throw new Error();
+            clearTimeout(pushTimer); pushUser = false;
             render();
-            if (mine) alert('The Time Clock data was changed in another browser since this page loaded it. ' +
+            if (lost) alert('The Time Clock data was changed in another browser since this page loaded it. ' +
                             'This page now shows that newer data, and your last change was not saved: please make it again.');
             pollEvents();
             return;
