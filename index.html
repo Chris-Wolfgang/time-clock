@@ -748,13 +748,27 @@
   }
   $('lockBtn').onclick = () => startIdle(true);
 
-  async function pollEvents() {
+  // One poll at a time: the 5 s interval and the 409 handler can both call this. A call made while a
+  // poll is running asks for one more pass after it, instead of running alongside it.
+  let polling = null, pollAgain = false;
+  function pollEvents() {
+    if (polling) { pollAgain = true; return polling; }
+    polling = (async () => {
+      try { do { pollAgain = false; await pollOnce(); } while (pollAgain); }
+      finally { polling = null; }
+    })();
+    return polling;
+  }
+  async function pollOnce() {
     try {
       const r = await fetch('/api/events', { headers: API_HEADERS });
       if (!r.ok) throw new Error();
+      const text = await r.text();
       // Only take events newer than the last sync, so rows the user edited or deleted stay that way.
+      // Read since/seen after the last await, in the same synchronous step that adds the events, so
+      // nothing can import the same events in between.
       const since = db.lockSync || 0, seen = new Set(db.events.map(e => e.t + e.type));
-      const fresh = parseLockCsv(await r.text(), seen).filter(e => e.t > since);
+      const fresh = parseLockCsv(text, seen).filter(e => e.t > since);
       const changed = !lockLive || fresh.length > 0;
       fresh.forEach(e => addItem('lock', e.type, e.t));
       if (fresh.length) { db.lockSync = Math.max(...fresh.map(e => e.t)); save(true); }
