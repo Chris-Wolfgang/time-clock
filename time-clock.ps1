@@ -147,6 +147,15 @@ function Send-Text($ctx, [int]$status, [string]$text, [string]$type = 'text/plai
     Send-Response $ctx $status ([Text.Encoding]::UTF8.GetBytes($text)) $type
 }
 
+# True only when the text is a JSON object, the only shape the page saves. A try/catch around
+# ConvertFrom-Json is not enough: Windows PowerShell 5.1 accepts '' and 'null' without an error, so
+# an empty data.json would count as readable and replace the last good backup.
+function Test-DataObject([string]$text)
+{
+    if ($null -eq $text -or -not $text.TrimStart().StartsWith('{')) { return $false }
+    try { return ((ConvertFrom-Json -InputObject $text) -is [Management.Automation.PSCustomObject]) } catch { return $false }
+}
+
 Start-Process $openUrl
 $running = $true
 
@@ -201,7 +210,11 @@ try
             {
                 $reader = New-Object IO.StreamReader($req.InputStream, [Text.Encoding]::UTF8)
                 $body = $reader.ReadToEnd()
-                $null = $body | ConvertFrom-Json        # reject anything that isn't JSON
+                if (-not (Test-DataObject $body))
+                {
+                    Send-Text $ctx 400 'The data must be a JSON object.'
+                    continue                            # the finally block still closes the response
+                }
                 # The page sends the savedAt of the copy it started from. If the file was saved
                 # since (from another browser), refuse and send the file, so an old copy open in
                 # another browser cannot replace newer entries. An unreadable file has no savedAt.
@@ -228,11 +241,14 @@ try
                     # cut-off data.json. The old file becomes data.json.bak only if it is readable,
                     # so a bad file never replaces the last good backup.
                     $tmp = "$dataFile.tmp"
-                    [IO.File]::WriteAllText($tmp, $body)
+                    # Flushed to disk before the swap, so a power cut just after a save cannot
+                    # leave a zero-length data.json.
+                    $bytes = (New-Object Text.UTF8Encoding $false).GetBytes($body)
+                    $stream = [IO.File]::Open($tmp, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None)
+                    try { $stream.Write($bytes, 0, $bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
                     if (Test-Path $dataFile)
                     {
-                        $good = $true
-                        try { $null = [IO.File]::ReadAllText($dataFile) | ConvertFrom-Json } catch { $good = $false }
+                        $good = Test-DataObject ([IO.File]::ReadAllText($dataFile))
                         $backup = if ($good) { "$dataFile.bak" } else { [NullString]::Value }   # $null would pass as ""
                         [IO.File]::Replace($tmp, $dataFile, $backup)
                     }
