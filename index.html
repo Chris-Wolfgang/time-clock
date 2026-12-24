@@ -135,7 +135,7 @@
   // Problems shown under the Data card: entries set aside on load, or saves that failed.
   let loadNote = '', serviceNote = '', saveFailed = false;
   let db = load();
-  // Reads the saved data. Entries the page cannot use (no known type, no numeric time) would stop it
+  // Reads the saved data. Entries the page cannot use (no known type or no valid date) would stop it
   // rendering at all, so they are left out; the saved text is first copied to KEY + '.unreadable' so
   // nothing is lost, and a note says so.
   function load() {
@@ -151,6 +151,16 @@
     }
     return data;
   }
+  function newId() { return crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random(); }
+  // Use the same entry rules for saved data and restored backups.
+  function normalizeEntry(e, types) {
+    if (!e || typeof e !== 'object' || !types.includes(e.type) ||
+        !Number.isFinite(e.t) || Math.abs(e.t) > 8.64e15) return null;
+    const hasId = (typeof e.id === 'string' && e.id !== '') || Number.isFinite(e.id);
+    const item = { ...e, id: hasId ? String(e.id) : newId(), desc: typeof e.desc === 'string' ? e.desc : '' };
+    if (typeof item.of !== 'string') delete item.of;
+    return item;
+  }
   // The checks for saved data, from this browser or from the service's data.json: { data, dropped },
   // where dropped counts what was left out (the whole thing, when it is not an object).
   function readData(saved) {
@@ -160,8 +170,9 @@
       if (!Array.isArray(list)) { if (list != null) dropped++; return []; }
       const out = [];
       for (const e of list) {
-        if (!e || typeof e !== 'object' || !types.includes(e.type) || !Number.isFinite(e.t)) { dropped++; continue; }
-        out.push({ ...e, id: e.id ? String(e.id) : String(Date.now()) + Math.random(), desc: typeof e.desc === 'string' ? e.desc : '' });
+        const item = normalizeEntry(e, types);
+        if (!item) { dropped++; continue; }
+        out.push(item);
       }
       return out;
     };
@@ -205,7 +216,10 @@
   let keepFile = false;
   // The service only answers requests carrying its per-user key, which time-clock.cmd puts in the address.
   const API_HEADERS = { 'X-TimeClock': new URLSearchParams(location.search).get('k') || '' };
-  // While the page asks the service for its data, punches would be overwritten by the reply: hold them.
+  // While the page asks the service for its data, hold every edit, not just punches: any save()
+  // stamps savedAt, which would make this browser's possibly older copy look newer than the file,
+  // so connect() would push it over the file instead of showing the file. render() makes the page
+  // inert (no clicks, typing or focus) until connect() settles.
   let connecting = location.hostname === 'localhost' && location.port === '47653';
 
   // auto: the change was not made by the user (lock events imported from the service).
@@ -244,9 +258,14 @@
           if (r.status === 409) {
             // The file was saved from another browser since this page read it: show that copy
             // instead. A lock event this page had imported is imported again from the service's log.
-            if (!takeFile(await r.text())) throw new Error();
+            const text = await r.text();
+            // A change the user made while this request was on its way is replaced by the file's
+            // copy too, so it is lost as well; its push, still waiting, would only send that copy back.
+            const lost = mine || pushUser;
+            if (!takeFile(text)) throw new Error();
+            clearTimeout(pushTimer); pushUser = false;
             render();
-            if (mine) alert('The Time Clock data was changed in another browser since this page loaded it. ' +
+            if (lost) alert('The Time Clock data was changed in another browser since this page loaded it. ' +
                             'This page now shows that newer data, and your last change was not saved: please make it again.');
             pollEvents();
             return;
@@ -308,12 +327,19 @@
     return merge(out);
   }
 
+  // Each kind's lines as merged [start, end] intervals over the whole history. Pairing and merging
+  // cost grows with the history, so render() does it once and every day's total cuts from the result.
+  function intervalsOf(now, pairs = pairUp(now)) {
+    const valid = pairs.filter(x => x.startAt != null && !x.missing);
+    const of = kind => merge(valid.filter(x => x.kind === kind).map(x => [x.startAt, x.endAt ?? now]));
+    return { shift: of('shift'), meal: of('meal'), break: of('break'), lock: of('lock') };
+  }
+
   // Totals for one day, computed from the same lines the log shows.
   // Worked = clocked-in time minus any meal, break or screen lock inside it (overlaps counted once).
-  function totalsFor(day, now) {
+  function totalsFor(day, now, iv = intervalsOf(now)) {
     const dayIv = [[dayStart(day), dayEnd(day)]];
-    const pairs = pairUp(now).filter(x => x.startAt != null && !x.missing);
-    const of = kind => intersect(merge(pairs.filter(x => x.kind === kind).map(x => [x.startAt, x.endAt ?? now])), dayIv);
+    const of = kind => intersect(iv[kind], dayIv);
     const shift = of('shift'), meal = of('meal'), brk = of('break'), lock = of('lock');
     const away = intersect(shift, merge([...meal, ...brk, ...lock]));
     return {
@@ -336,13 +362,18 @@
     $('state').textContent = STATE_TEXT[state]; $('state').className = 'state ' + state;
     $('since').textContent = last && state !== 'out' ? `since ${showTime(last.t)}` : '';
     for (const type of Object.keys(LABEL)) $('b-' + type).disabled = connecting || !ALLOWED[state].includes(type);
+    const main = document.querySelector('main');
+    main.inert = connecting; main.setAttribute('aria-busy', String(connecting));
 
-    $('clock').textContent = fmtDur(totalsFor(dayStr(now), now).work);
-    renderWeek(day, now);
+    // Pair the history once, and work out each day's totals at most once: the clock, the week
+    // summary and the log headers all use them.
+    const pairs = pairUp(now), iv = intervalsOf(now, pairs), dayTotals = new Map();
+    const totals = ds => { if (!dayTotals.has(ds)) dayTotals.set(ds, totalsFor(ds, now, iv)); return dayTotals.get(ds); };
+    $('clock').textContent = fmtDur(totals(dayStr(now)).work);
+    renderWeek(day, totals);
 
     // Log: one collapsible header per day (clock in/out, hours worked), and each matching pair of
     // events (clock in/out, meal, break, lock/unlock) on a single row.
-    const pairs = pairUp(now);
     const tbody = $('rows'); tbody.textContent = '';
     let any = false;
     for (let i = 0; i < 7; i++) {
@@ -352,7 +383,7 @@
       // midnight), so every day with hours worked has a header and its rows.
       const carried = x => x.startAt != null && !x.missing && x.startAt < lo && (x.endAt != null || x.kind === 'shift') && (x.endAt ?? now) > lo;
       const items = pairs.filter(x => (x.at >= lo && x.at < hi) || carried(x));
-      const tot = totalsFor(ds, now);
+      const tot = totals(ds);
       if (!items.length && !(tot.work > 0)) continue;
       any = true;
 
@@ -381,7 +412,7 @@
       ? (lockLive ? 'Lock tracking is on (Time Clock service).' : 'Lock tracking is offline: the Time Clock service is not responding.')
       : IDLE_TEXT[idleState];
     renderDataWarning();
-    $('storeInfo').textContent = (hosted
+    $('storeInfo').textContent = connecting ? 'Connecting to the Time Clock service…' : (hosted
       ? 'Data is stored in %LOCALAPPDATA%\\TimeClock.'
       : 'Data is stored in this browser only. Use Backup now and then, and Restore to move it to another browser or PC.');
   }
@@ -458,7 +489,6 @@
 
   const START_TYPE = { shift: 'In', meal: 'MealStart', break: 'BreakStart', lock: 'Lock' };
   const END_TYPE = { shift: 'Out', meal: 'MealEnd', break: 'BreakEnd', lock: 'Unlock' };
-  const newId = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
 
   // Lock/unlock live in db.events, everything else in db.punches.
   function addItem(kind, type, t, desc = '', of = undefined) {
@@ -544,13 +574,14 @@
     return sel;
   }
 
-  function renderWeek(day, now) {
+  // totals: day string -> that day's totals (render() computes each day once).
+  function renderWeek(day, totals) {
     const { target } = db.settings;
     const first = weekFirst(day);
     let total = 0;
     for (let i = 0; i < 7; i++) {
       const d = new Date(first); d.setDate(first.getDate() + i);
-      total += totalsFor(dayStr(d.getTime()), now).work;
+      total += totals(dayStr(d.getTime())).work;
     }
     const end = new Date(first); end.setDate(first.getDate() + 6);
     $('weekTitle').textContent = `Week of ${first.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} – ${end.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
@@ -641,13 +672,12 @@
     a.href = URL.createObjectURL(new Blob([JSON.stringify(db, null, 2)], { type: 'application/json' }));
     a.download = `time-clock-backup-${dayStr(Date.now())}.json`; a.click(); URL.revokeObjectURL(a.href);
   };
-  // Copies of backup entries, or null if any entry is not an object with a known type and a numeric
-  // time. Entries without an id get one, so edits and links work on them.
+  // Copies of backup entries, or null if any entry has an unknown type or invalid date.
   function cleanEntries(list, types) {
     const out = [];
     for (const e of list) {
-      if (!e || typeof e !== 'object' || !types.includes(e.type) || !Number.isFinite(e.t)) return null;
-      const item = { ...e, id: e.id || newId(), desc: typeof e.desc === 'string' ? e.desc : '' };
+      const item = normalizeEntry(e, types);
+      if (!item) return null;
       out.push(item);
     }
     return out;
@@ -754,13 +784,27 @@
   }
   $('lockBtn').onclick = () => startIdle(true);
 
-  async function pollEvents() {
+  // One poll at a time: the 5 s interval and the 409 handler can both call this. A call made while a
+  // poll is running asks for one more pass after it, instead of running alongside it.
+  let polling = null, pollAgain = false;
+  function pollEvents() {
+    if (polling) { pollAgain = true; return polling; }
+    polling = (async () => {
+      try { do { pollAgain = false; await pollOnce(); } while (pollAgain); }
+      finally { polling = null; }
+    })();
+    return polling;
+  }
+  async function pollOnce() {
     try {
       const r = await fetch('/api/events', { headers: API_HEADERS });
       if (!r.ok) throw new Error();
+      const text = await r.text();
       // Only take events newer than the last sync, so rows the user edited or deleted stay that way.
+      // Read since/seen after the last await, in the same synchronous step that adds the events, so
+      // nothing can import the same events in between.
       const since = db.lockSync || 0, seen = new Set(db.events.map(e => e.t + e.type));
-      const fresh = parseLockCsv(await r.text(), seen).filter(e => e.t > since);
+      const fresh = parseLockCsv(text, seen).filter(e => e.t > since);
       const changed = !lockLive || fresh.length > 0;
       fresh.forEach(e => addItem('lock', e.type, e.t));
       if (fresh.length) { db.lockSync = Math.max(...fresh.map(e => e.t)); save(true); }
