@@ -174,6 +174,7 @@ try
         Read-SessionEvents
 
         $ctx = $task.Result
+        $req = $null; $path = ''
         try
         {
             $req = $ctx.Request
@@ -276,13 +277,22 @@ try
         }
         catch
         {
+            Write-ErrorLog ("A request to the service failed ($(if ($req) { "$($req.HttpMethod) $path" } else { 'unreadable request' })): " + $_.Exception.ToString())
             try { Send-Text $ctx 500 $_.Exception.Message } catch { }
         }
         finally
         {
-            $ctx.Response.Close()
+            # Closing a response the browser has already dropped can throw; that request is over
+            # either way, so it must not end the service.
+            try { $ctx.Response.Close() } catch { try { $ctx.Response.Abort() } catch { } }
         }
     }
+}
+catch
+{
+    # Anything else that escapes the loop (waiting for a request, reading lock events) ends the
+    # service. The window is hidden, so record why and say so instead of exiting silently.
+    Show-Error ("The Time Clock service stopped. Lock tracking and saving are off until you start it again.`n" + $_.Exception.ToString())
 }
 finally
 {
