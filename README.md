@@ -112,3 +112,6 @@ the `%LOCALAPPDATA%\TimeClock` folder.
 The page can be open in more than one browser at once. When one of them saves, the service refuses a
 later save from a page still showing an older copy of `data.json`; that page then shows the newer
 data, and if the refused save held a change you made, it says so and asks you to make it again.
+The same goes for changes that never reached the service (it was stopped, or the page was closed
+first): the next time the page opens, they are sent if `data.json` has not changed since; if it was
+saved from another browser meanwhile, that newer data wins and the page lists the changes it did not keep.
