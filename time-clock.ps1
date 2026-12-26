@@ -251,6 +251,13 @@ try
                     {
                         $good = Test-DataObject ([IO.File]::ReadAllText($dataFile))
                         $backup = if ($good) { "$dataFile.bak" } else { [NullString]::Value }   # $null would pass as ""
+                        # data.json.bak holds the last good version, but the save after this one moves
+                        # the (now readable) data.json over it. Keep a dated copy that no save replaces.
+                        if (-not $good -and (Test-Path "$dataFile.bak"))
+                        {
+                            $keep = Join-Path $dir ('data.last-good-{0}.json' -f (Get-Date).ToString('yyyy-MM-dd-HHmmss'))
+                            if (-not (Test-Path $keep)) { [IO.File]::Copy("$dataFile.bak", $keep) }
+                        }
                         [IO.File]::Replace($tmp, $dataFile, $backup)
                     }
                     else

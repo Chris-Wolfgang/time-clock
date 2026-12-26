@@ -99,6 +99,7 @@ The service keeps these files in `%LOCALAPPDATA%\TimeClock`:
 | --- | --- |
 | `data.json` | Your entries, lock events and settings, as the page last saved them. |
 | `data.json.bak` | The last readable `data.json`, kept on each save. A `data.json` that can't be read never replaces it. |
+| `data.last-good-<date and time>.json` | Only if `data.json` could not be read: a copy of `data.json.bak` made by the save that replaces the bad file, because the save after it replaces `data.json.bak`. Nothing overwrites or deletes it; open it with Restore. |
 | `lock-events.csv` | Every lock and unlock seen while the service runs: time, `Lock` or `Unlock`, and the Windows reason (such as `SessionLock`). It is never trimmed. |
 | `token` | The key described above. Anyone who can read it can open your Time Clock. |
 | `error.log` | Only if something went wrong, such as the service failing to start or to write `lock-events.csv`. |

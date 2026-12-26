@@ -868,7 +868,9 @@
       if (unreadable) {
         // Keep the file as it is (nothing is sent until you make a change) and show this browser's copy.
         serviceNote = `The Time Clock service's data file (${FILE}) could not be read, so this browser's copy is shown. ` +
-                      `Your next change replaces that file with this copy. The last good version may be in data.json.bak.`;
+                      `Your next change replaces that file with this copy. The last good version may be in data.json.bak; ` +
+                      `that change also copies it to data.last-good-<date and time>.json in the same folder, which ` +
+                      `later saves leave alone. You can open that file with Restore.`;
       } else if (dropped) {
         serviceNote = `Some entries in ${FILE} could not be read (${dropped} item${dropped > 1 ? 's' : ''}) ` +
                       `and were left out. The file is unchanged until your next change.`;
