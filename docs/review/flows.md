@@ -32,7 +32,7 @@ A file belongs to the first area whose pattern it matches.
 | F1 | Punch | Clock / Meal / Break buttons → `punch` → `addItem` → `save` → `localStorage` (`timeClock.v2`) → `render` | I1 I3 I6 |
 | F2 | Load and recover | page open → `load` → `readData` → `timeClock.v2.unreadable` copy on damage → note on page; `storage` event from another tab | I1 I4 |
 | F3 | Totals and log view | `tick` (1 s) / `render` → `currentState` → `pairUp` → `totalsFor` (`merge`, `intersect`) → `renderWeek` / `weekFirst` → target and remaining hours | I3 I6 |
-| F4 | Manual add, edit, delete | add form → `addItem` (start, optional end) / `timeCell` edits (end rolls past midnight) / delete → `save` → `render` | I3 I4 I1 |
+| F4 | Manual add, edit, delete | add form → `addItem` (start, optional end) / `timeCell` edits (date and time; start before end, saved on blur or Enter) / delete → `save` → `render` | I3 I4 I1 |
 | F5 | Export, backup, restore, clear | Export CSV (BOM, ISO times, quoted description) / Backup JSON / Restore → `cleanEntries` → confirm → replace / Clear all data | I4 I1 I6 |
 | F6 | Browser lock tracking | Enable lock tracking → `startIdle` → Idle Detection `change` → `recordScreen` → lock events → totals | I3 I7 |
 | F7 | Diagnostics | `diag` (page lifecycle, timer gaps, idle events) → `timeClock.diag`, capped at 3,000 records → Diagnostics download | I1 I5 |
